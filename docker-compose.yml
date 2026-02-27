@@ -1,0 +1,130 @@
+# ============================================================
+#  SO-ACT-4 | docker-compose.yml
+#  Cloud / DevOps / Ciberseguridad Lab — 4 Partes
+# ============================================================
+version: "3.9"
+
+# ────────────────────────────────────────────────────────────
+#  RED PERSONALIZADA (Parte 1)
+#  Subnet: 192.168.100.0/24
+#  Gateway: 192.168.100.1
+# ────────────────────────────────────────────────────────────
+networks:
+  lab-network:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 192.168.100.0/24
+          gateway: 192.168.100.1
+
+# ────────────────────────────────────────────────────────────
+#  VOLÚMENES NOMBRADOS (opcional para datos de servicios)
+# ────────────────────────────────────────────────────────────
+volumes:
+  samba-share:
+    driver: local
+
+# ====================================================================
+#  SERVICIOS
+# ====================================================================
+services:
+
+  # ──────────────────────────────────────────────────────────
+  #  NODO-1  | 192.168.100.10
+  #  Roles: servidor SSH, Nginx HTTP/HTTPS, Samba (share)
+  # ──────────────────────────────────────────────────────────
+  nodo-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nodo-1
+    hostname: nodo-1
+
+    # IPs estáticas fijas
+    networks:
+      lab-network:
+        ipv4_address: 192.168.100.10
+
+    # ── Privilegios de red para iptables / ufw ──────────────
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_ADMIN      # necesario para rsyslog y montajes
+
+    # ── Mapeo de puertos al host ────────────────────────────
+    ports:
+      - "2221:22"    # SSH  nodo-1 → host:2221
+      - "8080:80"    # HTTP nodo-1 → host:8080
+      - "8443:443"   # HTTPS nodo-1 → host:8443
+      - "4451:445"   # Samba nodo-1 → host:4451
+
+    # ── Volúmenes: /var/log → ./logs/nodo-1 (PERSISTENCIA) ──
+    volumes:
+      - ./logs/nodo-1:/var/log              # PERSISTENCIA CENTRAL
+      - ./nginx/nodo1-http.conf:/etc/nginx/sites-available/default:ro
+      - ./nginx/nodo1-https.conf:/etc/nginx/sites-available/https:ro
+      - ./samba/smb.conf:/etc/samba/smb.conf:ro
+      - ./ssh-keys:/root/ssh-keys:ro        # llaves a distribuir
+      - samba-share:/srv/samba/share        # carpeta compartida Samba
+
+    # ── Variables de entorno ────────────────────────────────
+    environment:
+      NODE_ROLE: "nodo-1"
+      PEER_IP: "192.168.100.20"
+      PEER_HOSTNAME: "nodo-2"
+
+    # ── Script de inicialización específico por nodo ────────
+    command: ["/usr/local/bin/setup-nodo1.sh"]
+
+    restart: unless-stopped
+
+    # ── Healthcheck ─────────────────────────────────────────
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ──────────────────────────────────────────────────────────
+  #  NODO-2  | 192.168.100.20
+  #  Roles: cliente SSH, nmap, cliente Samba, cliente P2P
+  # ──────────────────────────────────────────────────────────
+  nodo-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nodo-2
+    hostname: nodo-2
+
+    networks:
+      lab-network:
+        ipv4_address: 192.168.100.20
+
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_ADMIN
+
+    ports:
+      - "2222:22"    # SSH  nodo-2 → host:2222
+      - "8081:80"    # HTTP nodo-2 → host:8081
+
+    # ── Volúmenes: /var/log → ./logs/nodo-2 (PERSISTENCIA) ──
+    volumes:
+      - ./logs/nodo-2:/var/log              # PERSISTENCIA CENTRAL
+      - ./ssh-keys:/root/ssh-keys:ro
+      - ./torrent:/srv/torrent              # directorio P2P
+
+    environment:
+      NODE_ROLE: "nodo-2"
+      PEER_IP: "192.168.100.10"
+      PEER_HOSTNAME: "nodo-1"
+
+    command: ["/usr/local/bin/setup-nodo2.sh"]
+
+    depends_on:
+      - nodo-1
+
+    restart: unless-stopped
