@@ -1,0 +1,19 @@
+# Logs generados en tiempo de ejecución
+logs/
+
+# Claves SSH generadas
+ssh-keys/*.pub
+ssh-keys/id_*
+
+# Certificados y claves SSL autogeneradas
+*.key
+*.crt
+*.pem
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Variables de entorno con secretos
+.env
+.env.*
